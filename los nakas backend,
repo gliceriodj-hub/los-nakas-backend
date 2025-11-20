@@ -1,0 +1,114 @@
+<script>
+  const API_URL = 'https://api.seudominio.com'; // <-- troque para a URL do seu backend (ex: http://localhost:3000)
+
+  const form = document.getElementById('bookingForm');
+  const bookingsEl = document.getElementById('bookings');
+  const clearBtn = document.getElementById('clearBtn');
+
+  function loadBookings() {
+    const raw = localStorage.getItem('ln_bookings');
+    return raw ? JSON.parse(raw) : [];
+  }
+  function saveBookings(list) { localStorage.setItem('ln_bookings', JSON.stringify(list)); }
+
+  function escapeHtml(s) {
+    if (!s) return '';
+    return s.replace(/[&<>\"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;" })[c]);
+  }
+
+  function render() {
+    const list = loadBookings();
+    if (!list.length) {
+      bookingsEl.innerHTML = '<div class="meta">Nenhum agendamento salvo.</div>';
+      return;
+    }
+    bookingsEl.innerHTML = list.map(b => {
+      return `<div class="booking-item"><strong>${escapeHtml(b.name)}</strong>
+        <div class="meta">Barbeiro: ${escapeHtml(b.barber)} — ${escapeHtml(b.date)} ${escapeHtml(b.time)}</div>
+        <div class="meta">Tel: ${escapeHtml(b.phone || '-')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  async function postAppointment(obj) {
+    const url = API_URL.replace(/\/$/, '') + '/api/appointments';
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(obj)
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error('Erro na API: ' + resp.status + ' ' + txt);
+    }
+    return resp.json();
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const booking = {
+      name: data.get('name').trim(),
+      barber: data.get('barber'),
+      date: data.get('date'),
+      time: data.get('time'),
+      phone: (data.get('phone') || '').trim()
+    };
+    if (!booking.name || !booking.date || !booking.time) {
+      alert('Preencha nome, data e hora.');
+      return;
+    }
+
+    // tentar enviar ao backend
+    try {
+      const result = await postAppointment(booking);
+      // salva local para exibir na lista (opcional)
+      const list = loadBookings();
+      list.unshift({ ...booking, id: result.appointment?.id || Date.now() });
+      saveBookings(list);
+      render();
+      form.reset();
+      document.querySelector('.barber input[name="barber"]').checked = true;
+      highlightSelected();
+      alert('Agendamento enviado! Você receberá confirmação via WhatsApp (se configurado).');
+    } catch (err) {
+      console.warn('Erro enviando ao backend, salvando localmente:', err);
+      // fallback: salva localmente e informa usuário
+      const list = loadBookings();
+      list.unshift({ ...booking, id: Date.now() });
+      saveBookings(list);
+      render();
+      form.reset();
+      document.querySelector('.barber input[name="barber"]').checked = true;
+      highlightSelected();
+      alert('Não foi possível conectar ao servidor — agendamento salvo localmente. Quando resolver, entre em contato via WhatsApp.');
+    }
+  });
+
+  clearBtn.addEventListener('click', () => {
+    if (!confirm('Deseja limpar todos os agendamentos locais?')) return;
+    localStorage.removeItem('ln_bookings');
+    render();
+  });
+
+  // highlight barbers (mantive sua lógica)
+  function highlightSelected() {
+    document.querySelectorAll('.barber').forEach(lbl => {
+      const input = lbl.querySelector('input');
+      if (input.checked) lbl.classList.add('selected');
+      else lbl.classList.remove('selected');
+      lbl.addEventListener('click', () => {
+        input.checked = true;
+        highlightSelected();
+      });
+    });
+  }
+
+  (function init() {
+    highlightSelected();
+    render();
+    const dateEl = document.getElementById('date');
+    const today = new Date().toISOString().split('T')[0];
+    dateEl.setAttribute('min', today);
+  })();
+</script>
